@@ -1,0 +1,72 @@
+.legend {
+  position: absolute;
+  z-index: 1000;
+  left: 1rem;
+  top: 1rem;
+  padding: 0.75rem;
+  border: 1px solid #cbd5e1;
+  border-radius: 0.375rem;
+  background: #fff;
+  box-shadow: 0 0.25rem 0.75rem #0002;
+  font-size: 0.75rem;
+}
+
+.legend h2 {
+  margin: 0 0 0.5rem;
+  font-size: inherit;
+}
+
+.legend ul {
+  display: grid;
+  gap: 0.25rem;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.legend li,
+.legend label {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.swatch {
+  width: 0.625rem;
+  height: 0.625rem;
+  border-radius: 50%;
+}
+
+.legend p {
+  margin: 0.5rem 0 0;
+  color: #475569;
+}
+
+.legend fieldset {
+  display: grid;
+  gap: 0.5rem;
+  margin: 0.75rem 0;
+  padding: 0.75rem 0 0;
+  border: 0;
+  border-top: 1px solid #e5e7eb;
+}
+
+.legend legend {
+  padding: 0;
+  font-weight: 600;
+}
+
+.legend label {
+  cursor: pointer;
+}
+
+.legend input {
+  margin: 0;
+  accent-color: #475569;
+}
+
+.snow {
+  padding-top: 0.75rem;
+  border-top: 1px solid #e5e7eb;
+}
+

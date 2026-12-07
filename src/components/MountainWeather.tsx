@@ -8,21 +8,21 @@ interface MountainWeatherProps {
 }
 
 export default function MountainWeather({ date, weather }: MountainWeatherProps) {
-  if (!weather) return <p className={styles.section}>Keine Wetterdaten für diesen Tag verfügbar.</p>
+  if (!weather) return <p className={styles.section}>No weather data available for this day.</p>
 
   return (
-    <section className={styles.section} aria-label="Tagesvorhersage">
+    <section className={styles.section} aria-label="Daily forecast">
       <h3 className={styles.title}>{formatForecastDate(date)} · JST</h3>
       <p className={styles.condition}>{weatherCondition(weather.code).label}</p>
       <dl className={styles.values}>
-        <div><dt>Temperatur</dt><dd>{formatWeatherValue(weather.temperatureMin, '°C')} bis {formatWeatherValue(weather.temperatureMax, '°C')}</dd></div>
-        <div><dt>Niederschlag</dt><dd>{formatWeatherValue(weather.precipitation, 'mm / Tag')}</dd></div>
-        <div><dt>Neuschnee</dt><dd>{formatWeatherValue(weather.snowfall, 'cm / Tag')}</dd></div>
+        <div><dt>Temperature</dt><dd>{formatWeatherValue(weather.temperatureMin, '°C')} to {formatWeatherValue(weather.temperatureMax, '°C')}</dd></div>
+        <div><dt>Precipitation</dt><dd>{formatWeatherValue(weather.precipitation, 'mm / day')}</dd></div>
+        <div><dt>Fresh snow</dt><dd>{formatWeatherValue(weather.snowfall, 'cm / day')}</dd></div>
         <div><dt>Wind, max.</dt><dd>{formatWeatherValue(weather.windMax, 'km/h')}</dd></div>
-        <div><dt>Böen, max.</dt><dd>{formatWeatherValue(weather.gustMax, 'km/h')}</dd></div>
+        <div><dt>Gusts, max.</dt><dd>{formatWeatherValue(weather.gustMax, 'km/h')}</dd></div>
       </dl>
-      <p className={styles.source}>{weather.model === 'jma_msm' ? 'JMA MSM · 5 km · Böen, Sicht und Gewitterhinweise: IFS' : 'ECMWF IFS · 9 km'} · lokal aus Open-Meteo-Rohdaten berechnet, Temperatur auf Gipfelhöhe korrigiert.</p>
-      {weather.dailySupplemented && <p className={styles.source}>Tagesrandstunden außerhalb des MSM-Laufs stammen aus IFS. Das Wanderzeitfenster ist vollständig mit MSM abgedeckt.</p>}
+      <p className={styles.source}>{weather.model === 'jma_msm' ? 'JMA MSM · 5 km · Gusts, visibility and thunderstorm indicators: IFS' : 'ECMWF IFS · 9 km'} · calculated locally from raw Open-Meteo data, with temperatures adjusted to summit elevation.</p>
+      {weather.dailySupplemented && <p className={styles.source}>Hours outside the MSM run use IFS data. The hiking window is fully covered by MSM.</p>}
     </section>
   )
 }

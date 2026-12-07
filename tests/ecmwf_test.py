@@ -1,6 +1,6 @@
 # /// script
 # requires-python = ">=3.13"
-# dependencies = ["omfiles==1.2.0", "aiohttp==3.14.5", "numpy==2.5.5", "pillow==12.0.0"]
+# dependencies = ["omfiles==1.2.0", "aiohttp==3.14.5", "numpy==2.5.5", "pillow==12.0.0", "rasterio==1.5.2"]
 # ///
 import datetime as dt
 import importlib.util
@@ -22,6 +22,88 @@ spec.loader.exec_module(surface)
 import jma_msm
 import weather_calculations as calc
 import terrain_surface as terrain
+from snow_cover import SnowCover
+from weather_scoring import assess_weather, assessment_at, geometric_score
+from rasterio.transform import from_origin
+
+
+class ScoringTests(unittest.TestCase):
+    def assessments(self, **overrides):
+        weather = {"hours": 8, "temperatureMin": 15, "feelsLikeMin": 15, "feelsLikeMax": 18,
+                   "precipitation": 0, "precipitationMax": 0, "snowfall": 0, "snowCover": False,
+                   "windMax": 5, "gustMax": 10, "visibilityMin": 20000, "codes": [0], **overrides}
+        codes = weather.pop("codes")
+        batch = {key: np.array([value], dtype=np.float64) for key, value in weather.items()}
+        batch["codes"] = np.array([codes or [np.nan]], dtype=np.float64)
+        return [assessment_at(result, 0) for result in assess_weather(batch)]
+
+    def test_geometric_mean_preserves_examples_true_zero_and_unknown(self):
+        factors = {"wind": [100, 100, 100, 100, 0], "rain": [100, 20, 5, 0, np.nan],
+                   "temperature": [100] * 5, "visibility": [100] * 5}
+        np.testing.assert_allclose(geometric_score(factors), [100, 57, 35, 0, np.nan], equal_nan=True)
+
+    def test_disabled_factors_do_not_contribute_and_remaining_weights_are_normalised(self):
+        factors = {"wind": [80, 0, np.nan], "rain": [0, 100, 100], "temperature": [100] * 3, "visibility": [100] * 3}
+        np.testing.assert_allclose(geometric_score(factors, 1), [80, 0, np.nan], equal_nan=True)
+        np.testing.assert_allclose(geometric_score(factors, 2), [0, 100, 100])
+        np.testing.assert_allclose(geometric_score(factors, 5), [87, 0, np.nan], equal_nan=True)
+        self.assertTrue(np.isnan(geometric_score(factors, 0)).all())
+        for mask in range(1, 16):
+            self.assertEqual(geometric_score({key: np.array([100.]) for key in factors}, mask)[0], 100)
+
+    def test_imported_combinations_keep_snow_options_and_ignore_disabled_missing_inputs(self):
+        excluded, allowed = self.assessments(snowCover=True)
+        self.assertEqual(excluded["scores"][15], 0)
+        self.assertEqual(allowed["scores"][15], 100)
+        self.assertEqual(excluded["scores"][13], 100)  # Precipitation, including its snow exclusion, is disabled.
+        self.assertIsNone(excluded["scores"][0])
+        self.assertEqual(self.assessments(visibilityMin=None)[0]["scores"][7], 100)
+
+    def test_ideal_weather_is_100_and_extreme_rain_or_gusts_exclude_hiking(self):
+        self.assertEqual(self.assessments()[0]["score"], 100)
+        for weather in [{"precipitation": 10, "precipitationMax": 10}, {"precipitation": 25}, {"gustMax": 80}]:
+            self.assertEqual(self.assessments(**weather)[0]["score"], 0)
+
+    def test_stronger_rain_wind_and_reduced_visibility_never_improve_the_score(self):
+        for key, values in [("precipitation", [0, .2, .5, 1, 2, 5, 10, 25]),
+                            ("windMax", [5, 10, 20, 30, 40, 50]),
+                            ("visibilityMin", [20000, 10000, 5000, 1000, 200, 50])]:
+            scores = [self.assessments(**{key: value})[0]["score"] for value in values]
+            self.assertEqual(scores, sorted(scores, reverse=True))
+
+    def test_cold_heat_and_wet_cold_keep_the_same_penalties(self):
+        self.assertEqual(self.assessments(feelsLikeMin=-20)[0]["score"], 0)
+        self.assertEqual(self.assessments(feelsLikeMax=35)[0]["score"], 0)
+        dry = self.assessments(temperatureMin=4, feelsLikeMin=4)[0]
+        wet = self.assessments(temperatureMin=4, feelsLikeMin=4, precipitation=1, precipitationMax=.5)[0]
+        self.assertEqual(wet["factors"]["temperature"], dry["factors"]["temperature"] * .7)
+        self.assertIn("wetCold", wet["warnings"])
+        # float32 0.2 is slightly above 0.2 when read as a JavaScript Number.
+        self.assertIn("wetCold", self.assessments(temperatureMin=4, precipitation=np.float32(.2))[0]["warnings"])
+
+    def test_weather_codes_and_snowfall_preserve_exclusions(self):
+        for code in [56, 57, 66, 67, 71, 73, 75, 77, 85, 86, 95, 96, 97, 99]:
+            result = self.assessments(codes=[0, code])[0]
+            self.assertEqual(result["score"], 0)
+            self.assertTrue(result["warnings"])
+        self.assertEqual(self.assessments(snowfall=.1)[0]["score"], 0)
+
+    def test_missing_inputs_stay_unknown_instead_of_becoming_partial_high_scores(self):
+        for key in ["temperatureMin", "feelsLikeMin", "feelsLikeMax", "precipitation", "precipitationMax",
+                    "snowfall", "snowCover", "windMax", "gustMax", "visibilityMin", "codes"]:
+            self.assertIsNone(self.assessments(**{key: None})[0]["score"], key)
+
+    def test_snow_permission_keeps_other_weather_limits_and_all_warnings(self):
+        for snow in [{"snowCover": True}, {"snowfall": .1}, {"codes": [71]}]:
+            excluded, allowed = self.assessments(**snow)
+            self.assertEqual(excluded["score"], 0)
+            self.assertEqual(allowed["score"], 100)
+            self.assertEqual(excluded["warnings"], allowed["warnings"])
+            self.assertEqual(self.assessments(**snow, gustMax=80)[1]["score"], 0)
+        for key in ["snowCover", "snowfall"]:
+            self.assertEqual(self.assessments(**{key: None})[1]["score"], 100)
+        for code in [66, 95]:
+            self.assertEqual(self.assessments(snowCover=True, codes=[code])[1]["score"], 0)
 
 
 class NativeWeatherTests(unittest.TestCase):
@@ -54,11 +136,11 @@ class NativeWeatherTests(unittest.TestCase):
         fields["visibility"][:] = 20000
         fields["precipitation"][0, 0] = 40  # 07–08 is outside 08–16.
         fields["precipitation"][0, 1:] = 2
-        result = calc.summarize(fields, np.array([36.]), np.array([138.]), targets)[0]
-        self.assertEqual(result[0], 8)
-        self.assertEqual(result[4], 16)
-        self.assertEqual(result[5], 2)
-        self.assertEqual(result[10], 0)
+        result = calc.summarize(fields, np.array([36.]), *calc.daylight_masks(np.array([36.]), np.array([138.]), targets), np.zeros(1))
+        self.assertEqual(result["hours"][0], 8)
+        self.assertEqual(result["precipitation"][0], 16)
+        self.assertEqual(result["precipitationMax"][0], 2)
+        self.assertTrue((result["codes"] == 0).all())
 
     def test_native_rows_retain_all_cells_and_geographic_order(self):
         rows = surface.japan_rows()
@@ -67,15 +149,6 @@ class NativeWeatherTests(unittest.TestCase):
         self.assertTrue(all(rows[i]["latitude"] > rows[i + 1]["latitude"] for i in range(len(rows) - 1)))
         self.assertTrue(all(r["west"] >= 122 and r["east"] <= 147 for r in rows))
 
-    def test_missing_daylight_is_encoded_by_field_name_in_any_contract_order(self):
-        targets = np.array([dt.datetime(2026, 12, 21, h, tzinfo=surface.JST).timestamp() for h in range(8, 17)])
-        fields = {name: np.zeros((1, 9), dtype=np.float32) for name in surface.FIELDS}
-        order = list(reversed(calc.METRICS))
-        with patch.object(calc, "METRICS", order):
-            result = calc.summarize(fields, np.array([89.]), np.array([138.]), targets)[0]
-        metrics = dict(zip(order, result, strict=True))
-        self.assertEqual(metrics["hours"], 0)
-        self.assertTrue(all(np.isnan(value) for name, value in metrics.items() if name != "hours"))
 
 
 class ModelRunTests(unittest.IsolatedAsyncioTestCase):
@@ -131,23 +204,6 @@ class MsmTests(unittest.TestCase):
         rows = [{"latitude": 2, "west": 10, "step": 1, "count": 2}, {"latitude": 1, "west": 10, "step": .5, "count": 3}]
         np.testing.assert_array_equal(calc.nearest_cells(rows, np.array([1.9, 1.1, 1.1]), np.array([10.9, 10.5, 11.])), [1, 3, 4])
 
-    def test_msm_uses_own_rain_and_snow_with_ifs_gusts_visibility_and_thunder(self):
-        targets = np.array([dt.datetime(2026, 6, 21, h, tzinfo=surface.JST).timestamp() for h in range(8, 17)])
-        fields = {name: np.zeros((2, 9), dtype=np.float32) for name in jma_msm.FIELDS}
-        fields["temperature_2m"][:] = -2
-        fields["relative_humidity_2m"][:] = 80
-        fields["precipitation"][:] = 1
-        support = np.array([[8, 15, 15, 15, 0, 0, 0, 10, 65, 500, 1], [0] + [np.nan] * 10], dtype=np.float32)
-        result = calc.summarize_msm(fields, support, np.array([36., 36.]), np.array([138., 138.]), targets)
-        metrics = dict(zip(calc.METRICS, result[0], strict=True))
-        self.assertEqual(metrics["temperatureMin"], -2)
-        self.assertEqual(metrics["precipitation"], 8)
-        self.assertAlmostEqual(metrics["snowfall"], 5.6, places=5)
-        self.assertEqual(metrics["gustMax"], 65)
-        self.assertEqual(metrics["visibilityMin"], 500)
-        self.assertEqual(metrics["hazards"], 3)
-        self.assertEqual(result[1, 0], 0)
-        self.assertTrue(np.isnan(result[1, 1:]).all())
 
 
 class SummitTests(unittest.TestCase):
@@ -183,7 +239,7 @@ class SummitTests(unittest.TestCase):
         fields["temperature_2m"][0, [0, 23, 24]] = [-6, 30, -99]
         fields["precipitation"][0, [0, 2, 8, 9, 16, 17, 24]] = [100, 50, 20, 1, 3, 40, 7]
         fields["wind_gusts_10m"][0, 2] = 50
-        result = calc.summit_forecasts(fields, np.array([36.]), np.array([138.]), targets, "ecmwf_ifs")[0]
+        result = calc.summit_forecasts(fields, np.array([36.]), np.array([138.]), targets, "ecmwf_ifs", np.zeros(1))[0]
         self.assertEqual(result["temperatureMin"], -6)
         self.assertEqual(result["temperatureMax"], 30)
         self.assertEqual(result["precipitation"], 121)
@@ -202,14 +258,14 @@ class SummitTests(unittest.TestCase):
         fields = calc.derive_msm_fields(calc.correct_elevation(raw, np.array([1000.]), np.array([3000.])))
         fields["wind_gusts_10m"] = np.zeros((1, 25))
         fields["visibility"] = np.full((1, 25), 20000)
-        result = calc.summit_forecasts(fields, np.array([36.]), np.array([138.]), targets, "jma_msm", np.zeros((1, 25)))[0]
+        result = calc.summit_forecasts(fields, np.array([36.]), np.array([138.]), targets, "jma_msm", np.zeros(1), np.zeros((1, 25)))[0]
         self.assertEqual(result["temperatureMin"], -5)
         self.assertAlmostEqual(result["snowfall"], 16.8, places=5)
         self.assertEqual(result["hiking"]["codes"], [0, 73])
         self.assertAlmostEqual(result["hiking"]["snowfall"], 5.6, places=5)
         fields["temperature_2m"][0, 12] = np.nan
         fields["dew_point_2m"][0, 12] = np.nan
-        missing = calc.summit_forecasts(fields, np.array([36.]), np.array([138.]), targets, "jma_msm", np.zeros((1, 25)))[0]
+        missing = calc.summit_forecasts(fields, np.array([36.]), np.array([138.]), targets, "jma_msm", np.zeros(1), np.zeros((1, 25)))[0]
         self.assertIsNone(missing["temperatureMin"])
         self.assertIsNone(missing["hiking"]["feelsLikeMin"])
 
@@ -227,14 +283,14 @@ class SummitTests(unittest.TestCase):
                 fields["wind_gusts_10m"] = np.zeros((1, 25))
                 fields["visibility"] = np.full((1, 25), 20000)
                 thunder = np.zeros((1, 25))
-                hiking = calc.summit_forecasts(fields, latitude, longitude, targets, "jma_msm", thunder)[0]["hiking"]
+                hiking = calc.summit_forecasts(fields, latitude, longitude, targets, "jma_msm", np.zeros(1), thunder)[0]["hiking"]
                 self.assertAlmostEqual(hiking["precipitation"], .1 if included else 0)
                 self.assertAlmostEqual(hiking["snowfall"], .07 if included else 0)
                 self.assertEqual(71 in hiking["codes"], included)
                 section = slice(8, 17)
-                metrics = calc.summarize({name: values[:, section] for name, values in fields.items()},
-                                         latitude, longitude, targets[section], thunder[:, section])[0]
-                self.assertEqual(metrics[calc.METRICS.index("hazards")], 2 if included else 0)
+                metrics = calc.summarize({name: values[:, section] for name, values in fields.items()}, latitude,
+                                         *calc.daylight_masks(latitude, longitude, targets[section]), np.zeros(1), thunder[:, section])
+                self.assertEqual(71 in metrics["codes"][0], included)
 
     def test_hiking_start_retains_instant_fog_and_thunder_when_previous_snow_is_excluded(self):
         midnight = dt.datetime(2026, 11, 26, tzinfo=surface.JST)
@@ -248,12 +304,20 @@ class SummitTests(unittest.TestCase):
         fields["snowfall_water_equivalent"][:, 8] = .1
         thunder = np.zeros((2, 25))
         thunder[1, 8] = 70
-        forecasts = calc.summit_forecasts(fields, np.array([38.4554] * 2), np.array([140.6199] * 2), targets, "ecmwf_ifs", thunder)
+        forecasts = calc.summit_forecasts(fields, np.array([38.4554] * 2), np.array([140.6199] * 2), targets, "ecmwf_ifs", np.array([1, np.nan]), thunder)
         self.assertEqual(forecasts[0]["hiking"]["codes"], [0, 45])
         self.assertEqual(forecasts[1]["hiking"]["codes"], [0, 95])
+        self.assertIs(forecasts[0]["hiking"]["snowCover"], True)
+        self.assertIsNone(forecasts[1]["hiking"]["snowCover"])
 
 
 class TerrainSurfaceTests(unittest.TestCase):
+    def test_snow_cover_samples_land_snow_and_unknown_without_blending(self):
+        cover = SnowCover(dt.date(2026, 12, 3), np.array([[2, 4, 0]], dtype=np.uint8), from_origin(130, 40, 1, 1), "EPSG:4326")
+        values = cover.sample(np.full(4, 39.5), np.array([130.5, 131.5, 132.5, 129.5]))
+        np.testing.assert_array_equal(values[:2], [0, 1])
+        self.assertTrue(np.isnan(values[2:]).all())
+
     def test_gsi_decoder_handles_positive_negative_and_missing_heights(self):
         rgba = np.zeros((256, 256, 4), dtype=np.uint8)
         rgba[:, :, 3] = 255
@@ -300,26 +364,36 @@ class TerrainSurfaceTests(unittest.TestCase):
             alpha.reshape(-1)[indices] = 255
             path = root / "terrain.npz"
             np.savez(path, indices=indices, heights=np.array([314., 1898.]), alpha=alpha)
-            writer = terrain.TerrainSurface([(456, 188, path)], root / "surface", palette)
-            try:
-                for date, rain in [("2026-11-26", 0), ("2026-11-27", .1)]:
-                    raw["precipitation"][:] = rain
-                    writer.write_day(date, raw, rows, np.full(4, 314.), targets, "jma_msm", (support, rows, np.full(4, 314.)))
-                with Image.open(root / "surface/2026-11-26/9/456/188.png") as image:
-                    dry = np.array(image)
-                with Image.open(root / "surface/2026-11-27/9/456/188.png") as image:
-                    wet = np.array(image)
-                self.assertGreater(dry[100, 100, 0], dry[100, 101, 0])
-                self.assertGreater(wet[100, 100, 0], 0)
-                self.assertEqual(wet[100, 101, 0], 0)  # Snow only at the higher point.
-                self.assertEqual(wet[100, 101, 3], 255)  # Score zero stays visible.
-                self.assertEqual(wet[0, 0, 3], 0)  # Ocean stays transparent.
-                metadata = writer.finish(["2026-11-26", "2026-11-27"])
-                self.assertIn("5/28/11", metadata["tiles"])
-                with Image.open(root / "surface/2026-11-26/5/28/11.png") as overview:
-                    self.assertEqual(overview.size, (256, 256))
-            finally:
-                writer.close()
+            latitude, longitude = terrain.pixel_coordinates(456, 188, indices.astype(np.int32), 9)
+            step = longitude[1] - longitude[0]
+            cover = SnowCover(dt.date(2026, 11, 25), np.array([[2, 4]], dtype=np.uint8),
+                              from_origin(longitude[0] - step / 2, latitude[0] + step, step, 2 * step), "EPSG:4326")
+            writer = terrain.TerrainSurface([(456, 188, path)], root / "surface", palette, cover)
+            for date, rain in [("2026-11-26", 0), ("2026-11-27", .1)]:
+                raw["precipitation"][:] = rain
+                writer.write_day(date, raw, rows, np.full(4, 314.), targets, "jma_msm", (support, rows, np.full(4, 314.)))
+            with Image.open(root / "surface/2026-11-26/9/456/188.png") as image:
+                dry = np.array(image)
+            with Image.open(root / "surface/2026-11-27/9/456/188.png") as image:
+                wet = np.array(image)
+            self.assertGreater(dry[100, 100, 0], dry[100, 101, 0])
+            self.assertEqual(dry[100, 101, 0], 0)  # Existing snow, even without new snowfall.
+            with Image.open(root / "surface/snow-allowed/2026-11-26/9/456/188.png") as image:
+                allowed = np.array(image)
+                self.assertGreater(allowed[100, 100, 0], allowed[100, 101, 0])
+                self.assertGreater(allowed[100, 101, 0], 0)
+            self.assertGreater(wet[100, 100, 0], 0)
+            self.assertEqual(wet[100, 101, 0], 0)  # Snow only at the higher point.
+            with Image.open(root / "surface/snow-allowed/2026-11-27/9/456/188.png") as image:
+                self.assertGreater(np.array(image)[100, 101, 0], 0)
+            with Image.open(root / "surface/factors/1/2026-11-27/9/456/188.png") as image:
+                np.testing.assert_array_equal(np.array(image)[100, 100:102, 0], [100, 100])
+            self.assertEqual(wet[100, 101, 3], 255)  # Score zero stays visible.
+            self.assertEqual(wet[0, 0, 3], 0)  # Ocean stays transparent.
+            metadata = writer.finish(["2026-11-26", "2026-11-27"])
+            self.assertIn("5/28/11", metadata["tiles"])
+            with Image.open(root / "surface/2026-11-26/5/28/11.png") as overview:
+                self.assertEqual(overview.size, (256, 256))
 
 
 if __name__ == "__main__":

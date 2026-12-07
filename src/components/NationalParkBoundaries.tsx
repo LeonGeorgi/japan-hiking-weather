@@ -44,10 +44,10 @@ export default function NationalParkBoundaries() {
     <>
       {loadError && (
         <p className={styles.notice} role="alert">
-          Nationalparkgrenzen konnten nicht geladen werden.
+          National park boundaries could not be loaded.
         </p>
       )}
-      <LayerGroup attribution='Nationalparks: <a href="https://www.biodic.go.jp/trialSystem/top_en.html">MOE/Biodic</a> (aufbereitet)'>
+      <LayerGroup attribution='National parks: <a href="https://www.biodic.go.jp/trialSystem/top_en.html">MOE/Biodic</a> (processed)'>
         {parks.map((park) => (
           <GeoJSON
             key={park.properties.name}
@@ -58,7 +58,7 @@ export default function NationalParkBoundaries() {
             <Popup>
               <strong>{park.properties.name}</strong>
               <br />
-              Nationalpark
+              National park
             </Popup>
           </GeoJSON>
         ))}

@@ -9,5 +9,6 @@ FORECAST_DAYS = CONFIG["forecastDays"]
 WEATHER_TIMEZONE = CONFIG["timezone"]
 HIKING_WINDOW = CONFIG["hikingWindow"]
 NATIVE_GRID_BOUNDS = CONFIG["nativeGridBounds"]
-NATIVE_METRICS = CONFIG["nativeMetrics"]
+HIKING_WEIGHTS = CONFIG["hikingWeights"]
+ALL_FACTOR_MASK = (1 << len(HIKING_WEIGHTS)) - 1
 TERRAIN_SURFACE = CONFIG["terrainSurface"]

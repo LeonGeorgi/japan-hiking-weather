@@ -47,6 +47,12 @@ jobs:
             .cache/terrain
             .cache/ecmwf/static
           key: terrain-v1-${{ runner.os }}-${{ hashFiles('scripts/terrain_surface.py', 'src/data/japan-land.json', 'src/weather/config.json') }}
+      - name: Cache daily snow cover
+        uses: actions/cache@v5
+        with:
+          path: .cache/snow
+          key: snow-v1-${{ runner.os }}-${{ github.run_id }}
+          restore-keys: snow-v1-${{ runner.os }}-
       - name: Fetch JMA MSM and ECMWF IFS forecasts
         run: npm run weather:update
       - name: Read Pages configuration

@@ -1,6 +1,6 @@
 # /// script
 # requires-python = ">=3.13"
-# dependencies = ["omfiles==1.2.0", "aiohttp==3.14.5", "numpy==2.5.5", "pillow==12.0.0"]
+# dependencies = ["omfiles==1.2.0", "aiohttp==3.14.5", "numpy==2.5.5", "pillow==12.0.0", "rasterio==1.5.2"]
 # ///
 """Extract native IFS/MSM cells and summarize daylight windows for TypeScript.
 
@@ -9,7 +9,6 @@ Raw files are private build inputs. Only scores and daily summit summaries go on
 
 import argparse
 import asyncio
-from contextlib import AsyncExitStack
 import datetime as dt
 import json
 import pathlib
@@ -21,10 +20,11 @@ from omfiles import OmFileReaderAsync
 
 from ecmwf_source import BASE, MeasuredHTTP, japan_rows, load_terrain
 import jma_msm
-from weather_calculations import (correct_elevation, derive_msm_fields, nearest_cells, resample,
-                                  summit_cells, summit_forecasts, summarize, summarize_msm, thunder_probability)
-from weather_config import FORECAST_DAYS, HIKING_WINDOW, NATIVE_GRID_BOUNDS, NATIVE_METRICS, WEATHER_TIMEZONE
+from weather_calculations import (correct_elevation, derive_msm_fields, resample,
+                                  summit_cells, summit_forecasts, thunder_probability)
+from weather_config import FORECAST_DAYS, HIKING_WINDOW, NATIVE_GRID_BOUNDS, WEATHER_TIMEZONE
 from terrain_surface import TerrainSurface, prepare_terrain
+from snow_cover import load_snow_cover
 
 JST = ZoneInfo(WEATHER_TIMEZONE)
 FIELDS = {
@@ -36,7 +36,6 @@ FIELDS = {
 }
 TOTALS = {"precipitation", "snowfall_water_equivalent", "showers"}
 INTERVALS = TOTALS | {"shortwave_radiation", "wind_gusts_10m"}
-METRICS = NATIVE_METRICS["fields"]
 
 
 async def available_runs(fs, dates):
@@ -71,17 +70,10 @@ async def available_runs(fs, dates):
     return chosen
 
 
-async def load_field(fs, prefix, meta, name, rows, first, last, cache, seed):
+async def load_field(fs, prefix, name, rows, first, last, cache):
     target = cache / f"{name}.npz"
-    source = target if target.exists() else None
-    if source is None and seed:
-        report = json.loads((seed / "report.json").read_text())
-        if (report["run"] == meta["reference_time"]
-            and report["bbox"] == NATIVE_GRID_BOUNDS
-            and report["grid_points"] == sum(r["stop"] - r["start"] for r in rows)):
-            source = seed / f"{name}.npz"
-    if source and source.exists():
-        with np.load(source) as data:
+    if target.exists():
+        with np.load(target) as data:
             values, times = data["values"], data["times"]
         if times[0] <= first and times[-1] >= last:
             if values.shape != (sum(r["stop"] - r["start"] for r in rows), len(times)) or not np.isfinite(values).all() or not np.all(np.diff(times) > 0):
@@ -137,18 +129,16 @@ async def main(args):
     ifs_support = [None] * len(dates)
     rows = japan_rows()
     native_rows = [{"latitude": r["latitude"], "west": r["west"], "step": (r["east"] - r["west"]) / (r["stop"] - r["start"] - 1), "count": r["stop"] - r["start"]} for r in rows]
-    latitudes = np.concatenate([np.full(r["stop"] - r["start"], r["latitude"]) for r in rows])
-    longitudes = np.concatenate([np.linspace(r["west"], r["east"], r["stop"] - r["start"]) for r in rows])
-    result = np.empty((len(dates), len(latitudes), len(METRICS)), dtype="<f4")
-    async with aiohttp.ClientSession(connector=aiohttp.TCPConnector(limit=32), timeout=aiohttp.ClientTimeout(total=120), auto_decompress=False) as session, AsyncExitStack() as cleanup:
+    async with aiohttp.ClientSession(connector=aiohttp.TCPConnector(limit=32), timeout=aiohttp.ClientTimeout(total=120), auto_decompress=False) as session:
         fs = MeasuredHTTP(session, 8192)
+        snow_cover = await load_snow_cover(session, args.cache.parent / "snow", dt.datetime.now(dt.timezone.utc).date())
+        summit_snow = snow_cover.sample(summit_lat, summit_lon)
         terrain = await load_terrain(fs, "ecmwf_ifs", rows, args.cache)
         cells, cell_heights = summit_cells(native_rows, terrain, summit_lat, summit_lon, summit_height)
         runs = await available_runs(fs, dates)
         msm_runs = await jma_msm.available_runs(fs, dates, JST)
         surface_tiles = await prepare_terrain(session, args.cache.parent / "terrain")
-        surface = TerrainSurface(surface_tiles, args.output / "surface", json.loads((args.output / "palette.json").read_text()))
-        cleanup.callback(surface.close)
+        surface = TerrainSurface(surface_tiles, args.output / "surface", json.loads((args.output / "palette.json").read_text()), snow_cover)
         for path in dict.fromkeys(run[0] for run in runs):
             indices = [i for i, run in enumerate(runs) if run[0] == path]
             _, meta, axis = runs[indices[0]]
@@ -156,7 +146,7 @@ async def main(args):
             targets = np.concatenate([day_targets(dates[i]) for i in indices])
             fields = {}
             for name in FIELDS:
-                values, times = await load_field(fs, path, meta, name, rows, targets.min() - 3600, targets.max(), args.cache / meta["reference_time"].replace(":", "") / args.start, args.seed_cache)
+                values, times = await load_field(fs, path, name, rows, targets.min() - 3600, targets.max(), args.cache / meta["reference_time"].replace(":", "") / args.start)
                 mode = "maximum" if name == "wind_gusts_10m" else name in INTERVALS
                 fields[name] = resample(values, times, targets, reference, mode, name in TOTALS, axis)
                 if name not in {"temperature_2m", "dew_point_2m", "wind_u_component_10m", "wind_v_component_10m"}:
@@ -165,7 +155,6 @@ async def main(args):
                 section = slice(position * instants_per_day, (position + 1) * instants_per_day)
                 hiking_section = slice(position * instants_per_day + window_hours.start, position * instants_per_day + window_hours.stop)
                 window = {name: values[:, hiking_section] for name, values in fields.items()}
-                result[index] = summarize(window, latitudes, longitudes, targets[hiking_section])
                 if msm_runs[index] is None:
                     surface.write_day(dates[index], window, native_rows, terrain, targets[hiking_section], "ecmwf_ifs")
                 else:
@@ -173,18 +162,13 @@ async def main(args):
                                           ["cape", "showers", "precipitation", "cloud_cover", "wind_gusts_10m", "visibility"]}
                 point_fields = correct_elevation({name: values[cells, section] for name, values in fields.items()}, cell_heights, summit_height)
                 ifs_summits[index] = point_fields
-                daily = summit_forecasts(point_fields, summit_lat, summit_lon, targets[section], "ecmwf_ifs")
+                daily = summit_forecasts(point_fields, summit_lat, summit_lon, targets[section], "ecmwf_ifs", summit_snow)
                 for summit, value in zip(summits, daily, strict=True):
                     forecasts[str(summit["id"])][index] = value
         del fields, window
         msm_rows = jma_msm.japan_rows()
-        msm_latitudes = np.repeat([r["latitude"] for r in msm_rows], [r["count"] for r in msm_rows])
-        msm_longitudes = np.tile(msm_rows[0]["west"] + np.arange(msm_rows[0]["count"]) * msm_rows[0]["step"], len(msm_rows))
-        support_cells = nearest_cells(native_rows, msm_latitudes, msm_longitudes)
         msm_terrain = await load_terrain(fs, "jma_msm", msm_rows, args.cache)
         msm_cells, msm_heights = summit_cells(msm_rows, msm_terrain, summit_lat, summit_lon, summit_height)
-        msm_result = np.full((len(dates), len(msm_latitudes), len(METRICS)), np.nan, dtype="<f4")
-        msm_result[:, :, METRICS.index("hours")] = 0
         for path in dict.fromkeys(run[0] for run in msm_runs if run):
             indices = [i for i, run in enumerate(msm_runs) if run and run[0] == path]
             all_targets = np.concatenate([day_targets(dates[i]) for i in indices])
@@ -201,7 +185,6 @@ async def main(args):
                 positions = np.searchsorted(targets, hiking_targets)
                 if np.any(positions >= len(targets)) or not np.array_equal(targets[positions], hiking_targets):
                     raise ValueError("Incomplete MSM hiking window")
-                msm_result[index] = summarize_msm({name: values[:, positions] for name, values in fields.items()}, result[index, support_cells], msm_latitudes, msm_longitudes, hiking_targets)
                 surface.write_day(dates[index], {name: values[:, positions] for name, values in fields.items()},
                                   msm_rows, msm_terrain, hiking_targets, "jma_msm", (ifs_support[index], native_rows, terrain))
                 ifs_support[index] = None
@@ -215,22 +198,17 @@ async def main(args):
                 for name, values in local.items():
                     if name in mixed:
                         mixed[name][:, daily_covered] = values
-                daily = summit_forecasts(mixed, summit_lat, summit_lon, daily_targets, "jma_msm", thunder, not daily_covered.all())
+                daily = summit_forecasts(mixed, summit_lat, summit_lon, daily_targets, "jma_msm", summit_snow, thunder, not daily_covered.all())
                 for summit, value in zip(summits, daily, strict=True):
                     forecasts[str(summit["id"])][index] = value
         surface_metadata = surface.finish(dates)
         args.output.mkdir(parents=True, exist_ok=True)
-        result.tofile(args.output / "metrics.bin")
-        msm_result.tofile(args.output / "msm-metrics.bin")
         (args.output / "forecasts.json").write_text(json.dumps(forecasts, allow_nan=False) + "\n")
-        manifest = {"version": NATIVE_METRICS["version"], "dates": dates, "modelRuns": [run[1]["reference_time"] for run in runs], "fields": METRICS,
-                    "surface": surface_metadata,
-                    "rows": native_rows, "pointCount": len(latitudes), "downloadBytes": fs.transferred + fs.metadata_bytes,
-                    "msm": {"version": NATIVE_METRICS["version"], "dates": dates, "fields": METRICS,
-                            "modelRuns": [run[1]["reference_time"] if run else None for run in msm_runs],
-                            "rows": [{key: value for key, value in row.items() if key != "y"} for row in msm_rows], "pointCount": len(msm_latitudes)}}
+        manifest = {"modelRuns": [{"model": "jma_msm" if msm else "ecmwf_ifs", "time": (msm or ifs)[1]["reference_time"]}
+                                  for ifs, msm in zip(runs, msm_runs, strict=True)],
+                    "surface": surface_metadata, "snowCover": {"source": "ims", "date": snow_cover.date.isoformat(), "resolutionKm": 1}}
         (args.output / "manifest.json").write_text(json.dumps(manifest) + "\n")
-        print(f"Prepared {len(latitudes):,} IFS cells × {len(dates)} days, {len(msm_latitudes):,} MSM cells × {sum(run is not None for run in msm_runs)} days and {len(summits):,} summit forecasts; downloaded {manifest['downloadBytes'] / 1e6:.2f} MB. No point-API requests.", flush=True)
+        print(f"Prepared {len(summits):,} summit forecasts and terrain tiles for {len(dates)} days; downloaded {(fs.transferred + fs.metadata_bytes) / 1e6:.2f} MB of model data. No point-API requests.", flush=True)
 
 
 if __name__ == "__main__":
@@ -238,6 +216,5 @@ if __name__ == "__main__":
     parser.add_argument("--start", required=True)
     parser.add_argument("--output", type=pathlib.Path, required=True)
     parser.add_argument("--cache", type=pathlib.Path, default=pathlib.Path(".cache/ecmwf"))
-    parser.add_argument("--seed-cache", type=pathlib.Path)
     parser.add_argument("--summits", type=pathlib.Path, default=pathlib.Path(__file__).resolve().parents[1] / "src/data/gsi-mountains.json")
     asyncio.run(main(parser.parse_args()))

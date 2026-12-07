@@ -43,10 +43,9 @@ bleiben erhalten; es gibt keinen Größenfilter für kleine Inseln. Das Ergebnis
 enthält 153.815 Stützpunkte. Der Import prüft Land- und Inselorte sowie Meer,
 Buchten und Nachbarländer an 16 Kontrollpunkten.
 
-Die Maske wird als SVG-Clipping-Pfad in derselben Web-Mercator-Projektion wie
-die Wetterfläche gezeichnet. Küsten und Innenringe bleiben dadurch unabhängig
-von der Wetterbild-Auflösung. Außerhalb der Japan-Polygone ist die Wetterebene
-transparent; es wird keine Meeresfläche mit einer Hintergrundfarbe übermalt.
+Die Maske wird beim Wetterimport in die Transparenz der PNG-Kacheln eingerechnet.
+Küsten und Innenringe bleiben erhalten. Außerhalb der Japan-Polygone ist die
+Wetterebene transparent.
 Die Einfärbung reicht weiterhin nur so weit wie die vorhandenen Wetterdaten.
 Die lokalen Daten werden mit der Anwendung veröffentlicht; zur Laufzeit wird
 keine externe Grenzdaten-API abgefragt. Die Quellenangabe auf der Karte verlinkt

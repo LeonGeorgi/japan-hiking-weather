@@ -1,11 +1,10 @@
 import { lazy, Suspense, useEffect } from 'react'
-import { MapContainer, TileLayer, useMap } from 'react-leaflet'
+import { MapContainer, TileLayer, ZoomControl, useMap } from 'react-leaflet'
 import 'leaflet/dist/leaflet.css'
 import { JAPAN_MAP_BOUNDS, MINIMUM_MAP_ZOOM } from '../map-settings'
 import transparentTileUrl from '../assets/transparent-tile.svg'
 import styles from './MapView.module.css'
 import type { WeatherSnapshot } from '../weather/schema'
-import { weatherSurfaceGrid } from '../weather/grid'
 
 const MountainMarkers = lazy(() => import('./MountainMarkers'))
 const NationalParkBoundaries = lazy(() => import('./NationalParkBoundaries'))
@@ -27,7 +26,12 @@ function JapanViewportLimits() {
     }
     updateLimits()
     map.on('resize', updateLimits)
-    return () => { map.off('resize', updateLimits) }
+    const observer = new ResizeObserver(() => map.invalidateSize())
+    observer.observe(map.getContainer())
+    return () => {
+      observer.disconnect()
+      map.off('resize', updateLimits)
+    }
   }, [map])
 
   return null
@@ -37,15 +41,17 @@ interface MapViewProps {
   weather: WeatherSnapshot | null
   selectedDate: string
   surfaceOpacity: number
+  allowSnow: boolean
+  activeMask: number
 }
 
-export default function MapView({ weather, selectedDate, surfaceOpacity }: MapViewProps) {
-  const dayIndex = weather?.dates.indexOf(selectedDate) ?? -1
+export default function MapView({ weather, selectedDate, surfaceOpacity, allowSnow, activeMask }: MapViewProps) {
   return (
     <MapContainer
       className={styles.map}
       center={[36.2048, 138.2529]}
       zoom={5}
+      zoomControl={false}
       minZoom={MINIMUM_MAP_ZOOM}
       maxZoom={19}
       maxBounds={JAPAN_MAP_BOUNDS}
@@ -54,9 +60,10 @@ export default function MapView({ weather, selectedDate, surfaceOpacity }: MapVi
       preferCanvas
     >
       <JapanViewportLimits />
+      <ZoomControl position="topright" />
       <TileLayer
         url="https://cyberjapandata.gsi.go.jp/xyz/hillshademap/{z}/{x}/{y}.png"
-        attribution={`Relief: ${gsiAttribution}`}
+        attribution={`Hillshade: ${gsiAttribution}`}
         errorTileUrl={transparentTileUrl}
         bounds={JAPAN_MAP_BOUNDS}
         noWrap
@@ -65,13 +72,13 @@ export default function MapView({ weather, selectedDate, surfaceOpacity }: MapVi
         maxZoom={19}
       />
       <Suspense fallback={null}>
-        <WeatherSurface grid={weatherSurfaceGrid(weather, dayIndex)} dayIndex={dayIndex} opacity={surfaceOpacity} surface={weather?.surface} date={selectedDate} />
+        {weather && activeMask !== 0 && <WeatherSurface opacity={surfaceOpacity} surface={weather.surface} date={selectedDate} allowSnow={allowSnow} activeMask={activeMask} />}
       </Suspense>
       <Suspense fallback={null}>
         <NationalParkBoundaries />
       </Suspense>
       <Suspense fallback={null}>
-        <MountainMarkers weather={weather} selectedDate={selectedDate} />
+        <MountainMarkers weather={weather} selectedDate={selectedDate} allowSnow={allowSnow} activeMask={activeMask} />
       </Suspense>
     </MapContainer>
   )

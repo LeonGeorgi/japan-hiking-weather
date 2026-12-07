@@ -5,16 +5,15 @@ import hashlib
 import io
 import json
 import pathlib
-import struct
-import subprocess
 import uuid
 
 import aiohttp
 import numpy as np
 from PIL import Image, ImageDraw
 
-from weather_calculations import correct_elevation, derive_msm_fields, summit_cells, summarize, thunder_probability
-from weather_config import NATIVE_GRID_BOUNDS, TERRAIN_SURFACE
+from weather_calculations import correct_elevation, daylight_masks, derive_msm_fields, summit_cells, summarize, thunder_probability
+from weather_config import ALL_FACTOR_MASK, NATIVE_GRID_BOUNDS, TERRAIN_SURFACE
+from weather_scoring import assess_weather
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 TILE_SIZE = 256
@@ -141,21 +140,16 @@ async def prepare_terrain(session, cache):
 
 
 class TerrainSurface:
-    def __init__(self, tiles, output, palette):
+    def __init__(self, tiles, output, palette, snow_cover):
         self.tiles = tiles
         self.output = output
         self.palette = np.array(palette, dtype=np.uint8)
-        self.process = subprocess.Popen(["node", str(ROOT / "scripts/score-weather.ts")], stdin=subprocess.PIPE, stdout=subprocess.PIPE)
+        self.snow_cover = snow_cover
+        self.snow_tiles = {}
         self.point_count = 0
-
-    def close(self):
-        if self.process.stdin.closed:
-            return
-        self.process.stdin.close()
-        status = self.process.wait()
-        self.process.stdout.close()
-        if status != 0:
-            raise RuntimeError("Terrain weather scoring failed")
+        self.variants = [(profile, mask, base if mask == ALL_FACTOR_MASK else base / "factors" / str(mask))
+                         for profile, base in enumerate([output, output / "snow-allowed"])
+                         for mask in range(1, ALL_FACTOR_MASK + 1)]
 
     def write_day(self, date, fields, rows, terrain, targets, model, ifs_support=None):
         zoom = TERRAIN_SURFACE["zoom"]
@@ -176,42 +170,41 @@ class TerrainSurface:
                 local.update({name: support[name] for name in ["wind_gusts_10m", "visibility"]})
                 thunder = thunder_probability(support["cape"], support["showers"], support["precipitation"],
                                               support["cloud_cover"], support["wind_gusts_10m"], latitude)
-            metrics = summarize(local, latitude, longitude, targets, thunder)
-            body = metrics.tobytes()
-            self.process.stdin.write(struct.pack("<I", len(body)) + body)
-            self.process.stdin.flush()
-            scores = self.process.stdout.read(len(indices))
-            if len(scores) != len(indices):
-                raise RuntimeError("Incomplete terrain weather scores")
-            values = np.full(TILE_SIZE * TILE_SIZE, 255, dtype=np.uint8)
-            values[indices] = np.frombuffer(scores, dtype=np.uint8)
-            rgba = self.palette[values].reshape(TILE_SIZE, TILE_SIZE, 4).copy()
-            rgba[:, :, 3] = np.where(values.reshape(TILE_SIZE, TILE_SIZE) == 255, 0, alpha)
-            target = self.output / date / str(zoom) / str(x) / f"{y}.png"
-            target.parent.mkdir(parents=True, exist_ok=True)
-            Image.fromarray(rgba).save(target)
+            if (x, y) not in self.snow_tiles:
+                self.snow_tiles[x, y] = self.snow_cover.sample(latitude, longitude)
+            instants, intervals = daylight_masks(latitude, longitude, targets)
+            metrics = summarize(local, latitude, instants, intervals, self.snow_tiles[x, y], thunder)
+            assessments = assess_weather(metrics)
+            for profile, mask, variant in self.variants:
+                values = np.full(TILE_SIZE * TILE_SIZE, 255, dtype=np.uint8)
+                values[indices] = np.nan_to_num(assessments[profile]["scores"][mask], nan=255).astype(np.uint8)
+                rgba = self.palette[values].reshape(TILE_SIZE, TILE_SIZE, 4).copy()
+                rgba[:, :, 3] = np.where(values.reshape(TILE_SIZE, TILE_SIZE) == 255, 0, alpha)
+                target = variant / date / str(zoom) / str(x) / f"{y}.png"
+                target.parent.mkdir(parents=True, exist_ok=True)
+                Image.fromarray(rgba).save(target)
             self.point_count += len(indices)
         print(f"Rendered terrain weather for {date} ({model}).", flush=True)
 
     def finish(self, dates):
-        self.close()
         zoom, minimum = TERRAIN_SURFACE["zoom"], TERRAIN_SURFACE["minZoom"]
-        for date in dates:
-            children = {(x, y) for x, y, _ in self.tiles if (self.output / date / str(zoom) / str(x) / f"{y}.png").exists()}
-            for z in range(zoom - 1, minimum - 1, -1):
-                parents = {(x // 2, y // 2) for x, y in children}
-                for x, y in parents:
-                    image = Image.new("RGBA", (TILE_SIZE * 2, TILE_SIZE * 2))
-                    for dx in range(2):
-                        for dy in range(2):
-                            child = self.output / date / str(z + 1) / str(x * 2 + dx) / f"{y * 2 + dy}.png"
-                            if child.exists():
-                                with Image.open(child) as tile:
-                                    image.paste(tile, (dx * TILE_SIZE, dy * TILE_SIZE))
-                    target = self.output / date / str(z) / str(x) / f"{y}.png"
-                    target.parent.mkdir(parents=True, exist_ok=True)
-                    image.resize((TILE_SIZE, TILE_SIZE), Image.Resampling.NEAREST).save(target)
-                children = parents
+        for _, _, directory in self.variants:
+            for date in dates:
+                children = {(x, y) for x, y, _ in self.tiles if (directory / date / str(zoom) / str(x) / f"{y}.png").exists()}
+                for z in range(zoom - 1, minimum - 1, -1):
+                    parents = {(x // 2, y // 2) for x, y in children}
+                    for x, y in parents:
+                        image = Image.new("RGBA", (TILE_SIZE * 2, TILE_SIZE * 2))
+                        for dx in range(2):
+                            for dy in range(2):
+                                child = directory / date / str(z + 1) / str(x * 2 + dx) / f"{y * 2 + dy}.png"
+                                if child.exists():
+                                    with Image.open(child) as tile:
+                                        image.paste(tile, (dx * TILE_SIZE, dy * TILE_SIZE))
+                        target = directory / date / str(z) / str(x) / f"{y}.png"
+                        target.parent.mkdir(parents=True, exist_ok=True)
+                        image.resize((TILE_SIZE, TILE_SIZE), Image.Resampling.NEAREST).save(target)
+                    children = parents
         # Every day has the same footprint; absent-height tiles stay transparent.
         existing = {tuple(map(int, path.relative_to(self.output / dates[0]).with_suffix("").parts))
                     for path in (self.output / dates[0]).rglob("*.png")}

@@ -76,7 +76,7 @@ Eingaben bleiben unbekannt und ergeben keine vollständige Bewertung.
 
 Die erzeugten Wetterdaten sind in Git ignoriert. Erst nach vollständiger Prüfung
 wird die lokale Datei atomar ersetzt. Bei Fehlern bleibt die bisherige Datei
-erhalten. Die Sidebar zeigt den Abrufzeitpunkt (nicht die Modelllaufzeit) und
+erhalten. Die Kartenleiste zeigt unter „Optionen“ den Abrufzeitpunkt (nicht die Modelllaufzeit) und
 kennzeichnet Daten, die älter als 18 Stunden sind oder den heutigen Tag nicht
 mehr abdecken. Im Browser wird die statische Datei beim Öffnen, bei erneutem
 Fokus und alle 30 Minuten geprüft.
@@ -84,9 +84,9 @@ Fokus und alle 30 Minuten geprüft.
 ## Wanderwert
 
 Der Wert von 0 bis 100 ist eine eigene, noch nicht empirisch kalibrierte Heuristik
-für Bergwanderungen auf markierten Wegen ohne Winterausrüstung. Er beschreibt
+für Bergwanderungen auf markierten Wegen; standardmäßig ohne Winterausrüstung. Er beschreibt
 das Wetter am Gipfel, keine Freigabe oder Sicherheitsbewertung einer Route.
-Altschnee, Lawinen, Wegzustand, Sperrungen, Vulkanwarnungen und persönliche
+Lawinen, Wegzustand, Sperrungen, Vulkanwarnungen und persönliche
 Voraussetzungen werden nicht bewertet. Die Schwellen sind keine amtlichen
 Warnschwellen. Gewitterhinweise stammen aus dem abgeleiteten Modell-Wettercode;
 das Fehlen eines solchen Codes bedeutet keine Gewitterfreiheit.
@@ -105,8 +105,6 @@ gerundeten Wert: 80–100 sehr günstig, 60–79 günstig, 40–59 gemischt, 20�
 ungünstig, 0–19 sehr ungünstig. Das Popup zeigt die zugrunde liegenden Messgrößen
 und Teilwerte mit höchstens einer Nachkommastelle; positive Teilwerte unter
 0,1 werden als „< 0,1“ angezeigt, damit nur echte Nullwerte als 0 erscheinen.
-Ältere Wetterdateien ohne Stundenwerte bleiben lesbar und zeigen
-bis zum nächsten Abruf keine Gesamtbewertung.
 
 Die Auswertung verwendet vollständige Stundenintervalle zwischen **08 und 16 Uhr
 JST**, deren Anfang und Ende laut Modell bei Tageslicht liegen. Niederschlag um
@@ -138,10 +136,34 @@ sie ist weder UTCI noch WBGT. Bei mehr als 0,2 mm Niederschlag und einer Lufttem
 5 °C im Fenster wird der Temperaturwert wegen nasskalter Bedingungen mit 0,7
 multipliziert.
 
-Mindestens 0,1 cm Neuschnee oder Wettercodes für Schnee (71, 73, 75, 77, 85, 86),
-gefrierenden Niederschlag (56, 57, 66, 67) oder Gewitter (95, 96, 97, 99) setzen
-den Niederschlagswert für dieses Wanderprofil auf 0 und erscheinen als Hinweis.
-Die Rohdaten bleiben im Popup sichtbar.
+Standardmäßig ist **„Schnee erlauben“ ausgeschaltet**. Eine erkannte Schneedecke,
+mindestens 0,1 cm Neuschnee oder Wettercodes für Schnee (71, 73, 75, 77, 85, 86)
+setzen dann den Niederschlagswert auf 0. Unbekannte Schneebedeckung ergibt keine
+Gesamtbewertung. Mit „Schnee erlauben“ entfällt dieser Schnee-Ausschluss;
+Niederschlagsmenge, Kälte, Wind und Sicht werden weiterhin bewertet. Gefrierender
+Niederschlag (56, 57, 66, 67) und Gewitter (95, 96, 97, 99) bleiben bei beiden
+Einstellungen Ausschlussgründe. Hinweise bleiben auch bei erlaubtem Schnee sichtbar.
+Die Auswahl gilt für die aktuelle Sitzung und wird nicht gespeichert.
+
+Die aktuelle Schneedecke stammt aus
+[NOAA/USNIC IMS, 1 km, täglich](https://nsidc.org/data/g02156/versions/1).
+Der Import lädt das neueste GeoTIFF, speichert nur den Japan-Ausschnitt unter
+`.cache/snow/` und verwendet ihn für alle Vorhersagetage als **aktuelle Ausgangslage**,
+nicht als Schneedeckenprognose. Unter „Optionen“ steht der Datenstand; eine feste
+Altersgrenze für die Schneeanalyse gibt es nicht. Bei einem Abruffehler bleibt
+der letzte vollständige Wetterdatensatz erhalten. Kleine Schneefelder und Vereisung werden damit
+nicht zuverlässig erfasst. Quelle: U.S. National Ice Center (2008), IMS Daily
+Northern Hemisphere Snow and Ice Analysis, Version 1, DOI: 10.7265/N52R3PMC.
+
+Gipfelwerte und PNG-Kacheln werden mit derselben Python-Funktion bewertet.
+Der Import berechnet Gesamtwerte, Teilbewertungen und Hinweise für beide
+Schnee-Einstellungen und alle 15 nicht-leeren Faktorkombinationen. Die Faktoren
+lassen sich per Checkbox im Legendenpanel auswählen; deaktivierte Faktoren tragen nicht zum Score
+bei. Die Gewichte der aktiven Faktoren werden auf 100 % normiert. Ohne aktive
+Faktoren wird keine Bewertung angezeigt. Die Reihenfolge der Bits im Auswahlwert
+folgt `hikingWeights` in `config.json`; Index 0 enthält keine Bewertung.
+Der Browser wählt nur fertige Bewertungen und PNG-Kacheln aus, ohne erneuten
+Wetterabruf oder eigene Score-Berechnung.
 
 ## Flächige Darstellung
 
@@ -179,7 +201,7 @@ Weder API-Key noch AWS-Konto sind nötig. Für IFS verwendet er die neuesten
 00-/12-UTC-Läufe, die das jeweilige Wanderfenster vollständig abdecken. Beginnt
 der neueste Lauf erst nach dem heutigen Morgen, wird für heute der vorherige
 Lauf verwendet, für spätere Tage der neueste. Die Modelllaufzeit des ausgewählten
-Tages steht in der Sidebar.
+Tages steht unter „Optionen“.
 
 Für MSM werden die neuesten verfügbaren 3-Stunden-Läufe geprüft. Pro Tag wird
 der neueste Lauf verwendet, der 08–16 Uhr JST vollständig abdeckt, einschließlich
@@ -218,10 +240,9 @@ CIN-/Grenzschichthöhenfelder und ein separates Gefrierregenfeld werden in diese
 Import nicht ausgewertet. Die Flächenwerte sind deshalb keine exakte Kopie der
 abgeleiteten Wettercodes der Punkt-API.
 
-Python fasst das Wanderfenster zusammen. Ein persistenter TypeScript-Prozess
-berechnet über eine binäre Pipe mit **derselben Bewertungsfunktion wie die
-Gipfel-Popups** den Tageswert jedes Pixels. Auch die Farben kommen aus derselben
-Legende: beispielsweise sind alle Scores von 40 bis 59 gelb.
+Python fasst das Wanderfenster zusammen und bewertet Gipfel und Bildpunkte
+mit derselben Funktion. Die Farben kommen aus der gemeinsamen Legende:
+beispielsweise sind alle Scores von 40 bis 59 gelb.
 
 Veröffentlicht werden PNG-Kacheln der Zoomstufen 5–9 für jeden Tag. Leaflet lädt
 nur die sichtbaren Kacheln und vergrößert sie beim Hineinzoomen ohne Glättung.
@@ -231,52 +252,46 @@ Transparenz eingerechnet; nur die Küstenkante wird geglättet. Meer und
 Nachbarländer bleiben transparent. Details zur Maske stehen in `src/data/README.md`.
 Gipfelsymbole, Parkgrenzen und der Regler für die Farbstärke bleiben erhalten.
 
-`forecast.json` enthält Gipfelwerte, Modellläufe, native IFS-/MSM-Byte-Raster
-und die Metadaten der Bildkacheln. Ältere Wetterdateien ohne Höhenkacheln zeigen
-weiterhin das native Raster. Rohstunden und Rohwetterfelder bleiben im
+`forecast.json` (Formatversion 4) enthält Gipfelwerte mit beiden fertigen Bewertungen und ihren `scores`-Arrays für die Faktorauswahl, den verwendeten Modelllauf
+pro Tag, die aktuelle Schneeanalyse und die Metadaten der Bildkacheln.
+Es werden keine nativen Bewertungsraster an den Browser übertragen.
+Rohstunden und Rohwetterfelder bleiben im
 ignorierten Verzeichnis `.cache/ecmwf/`.
 
 `npm run weather:update` aktualisiert Gipfel und Raster gemeinsam aus denselben
 Rohdaten. Die Kacheln werden zuerst unter einer neuen Generations-ID abgelegt,
 anschließend wird `forecast.json` nach erfolgreicher Prüfung atomar ersetzt.
 Ein fehlgeschlagener Import verändert den bisherigen Datensatz nicht.
-Der frühere separate Befehl `weather:grid` entfällt. Ein erneuter Abruf desselben
-Laufs verwendet den lokalen Rohdatencache.
-
+Ein erneuter Abruf desselben Laufs verwendet den lokalen Rohdatencache.
+Je nach benötigten Modellläufen kann der Import mehr als einen Ausschnitt abrufen.
 Der frühere Downloadtest ist unter `experiments/ecmwf-download/` dokumentiert.
-Seine lokalen `.npz`-Dateien lassen sich für einen passenden Lauf optional über
-`ECMWF_SEED_CACHE=/absoluter/pfad/zum/testverzeichnis` wiederverwenden. Bei einem
-neuen Lauf werden neue Daten geladen. Je nach benötigten Modellläufen kann der
-Import mehr als einen Ausschnitt abrufen.
 
 ## Code-Struktur
 
 `src/weather/config.json` ist die gemeinsame Konfiguration für TypeScript und
-Python: Vorhersagedauer, Zeitzone, Wanderzeitfenster, Rastergrenzen und das
-binäre Austauschformat. `config.ts` und `scripts/weather_config.py` lesen sie
-für die jeweilige Laufzeit. `scripts/weather-native.ts` prüft das Importmanifest
-und liest benannte Messgrößen. Ihre Validierung nutzt dasselbe Wetterschema
-wie die veröffentlichten Daten; die Reihenfolge der Float32-Felder steht in
-der gemeinsamen Konfiguration.
+Python: Vorhersagedauer, Zeitzone, Wanderzeitfenster, Rastergrenzen und die
+Gewichte der Teilbewertungen. `config.ts` und `scripts/weather_config.py` lesen
+sie für die jeweilige Laufzeit. `scripts/weather-native.ts` startet den Import
+und prüft das Ergebnis mit demselben Schema wie der Browser.
 `scripts/update-weather-native.py` führt den Rohdatenimport für Flächen und
 Gipfel zusammen. `scripts/weather_calculations.py` enthält die gemeinsame
 Meteorologie, Zellenauswahl, Höhenkorrektur und Tagesaggregation.
 `scripts/jma_msm.py` übernimmt die MSM-Rasterdefinition, Laufwahl und Rohdaten.
 `scripts/terrain_surface.py` lädt und speichert GSI-Höhen, beschneidet die Fläche
-auf Japan und schreibt die Wetterkacheln. `scripts/score-weather.ts` bewertet
-ihre Stunden-Zusammenfassungen mit der gemeinsamen TypeScript-Scorefunktion.
+auf Japan und schreibt die Wetterkacheln. `scripts/weather_scoring.py` bewertet
+die Stunden-Zusammenfassungen für Flächen und Gipfel, einschließlich der
+unveränderten Rundung positiver halber Werte nach oben.
 Nach Änderungen am Zeitfenster oder Datenformat werden die Wetterdateien mit
 `npm run weather:update` neu erzeugt.
 
-`WeatherSurface.tsx` lädt die vorberechneten Wetterkacheln als Leaflet-Ebene.
-Für ältere Wetterdateien verwendet die Komponente `useJapanLand.ts`,
-`render-surface.ts` und `land-mask.ts` zur Darstellung des nativen Rasters.
+`WeatherSurface.tsx` lädt ausschließlich die vorberechneten Wetterkacheln als
+Leaflet-Ebene.
 
 ## Build und Prüfung
 
 ```sh
-npm test        # Datenvertrag, Bewertung, nativer Import und atomare Aktualisierung
-npm run test:weather-import # Laufwahl, Höhenkorrektur, Tagesgrenzen und Meteorologie
+npm test        # Datenvertrag, Darstellung und atomare Aktualisierung
+npm run test:weather-import # Bewertung, Laufwahl, Höhenkorrektur und Meteorologie
 npm run build   # TypeScript prüfen und Produktionsbuild erstellen
 npm run lint    # Code mit Oxlint prüfen
 npm run preview # Produktionsbuild lokal ansehen

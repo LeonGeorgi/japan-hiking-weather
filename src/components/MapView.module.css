@@ -9,19 +9,6 @@
   pointer-events: none;
 }
 
-.weatherSurface image,
 .weatherSurface img {
   image-rendering: pixelated;
-}
-
-.surfaceNotice {
-  position: absolute;
-  right: 1rem;
-  bottom: 2rem;
-  z-index: 700;
-  margin: 0;
-  padding: 0.5rem 0.75rem;
-  background: white;
-  color: #374151;
-  font-size: 0.875rem;
 }

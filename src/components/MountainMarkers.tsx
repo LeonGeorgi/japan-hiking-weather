@@ -4,8 +4,7 @@ import { Marker, LayerGroup, Popup, Tooltip, useMap, useMapEvents } from 'react-
 import { MOUNTAIN_MARKER_MIN_ZOOM } from '../map-settings'
 import { mountains } from '../data/mountains'
 import type { WeatherSnapshot } from '../weather/schema'
-import { formatWeatherValue, hikingCondition, weatherCondition } from '../weather/presentation'
-import { assessHikingWeather } from '../weather/scoring'
+import { formatWeatherValue, hikingAssessment, hikingCondition, weatherCondition } from '../weather/presentation'
 import MountainWeather from './MountainWeather'
 import HikingConditions from './HikingConditions'
 import summitIconUrl from '../assets/summit.svg'
@@ -21,9 +20,11 @@ const summitIcon = icon({
 interface MountainMarkersProps {
   weather: WeatherSnapshot | null
   selectedDate: string
+  allowSnow: boolean
+  activeMask: number
 }
 
-export default function MountainMarkers({ weather, selectedDate }: MountainMarkersProps) {
+export default function MountainMarkers({ weather, selectedDate, allowSnow, activeMask }: MountainMarkersProps) {
   const map = useMap()
   const [visible, setVisible] = useState(() => map.getZoom() >= MOUNTAIN_MARKER_MIN_ZOOM)
   useMapEvents({
@@ -32,10 +33,10 @@ export default function MountainMarkers({ weather, selectedDate }: MountainMarke
   const dayIndex = weather?.dates.indexOf(selectedDate) ?? -1
 
   return (
-    <LayerGroup attribution='Bergdaten: <a href="https://web2.gsi.go.jp/kihonjohochousa/kihonjohochousa41139.html">GSI</a> | Wetter: <a href="https://open-meteo.com/">Open-Meteo</a> / <a href="https://www.jma.go.jp/">JMA</a> / <a href="https://www.ecmwf.int/en/forecasts/datasets/open-data">ECMWF</a>'>
+    <LayerGroup attribution='Summits: <a href="https://web2.gsi.go.jp/kihonjohochousa/kihonjohochousa41139.html">GSI</a> | Weather: <a href="https://open-meteo.com/">Open-Meteo</a> / <a href="https://www.jma.go.jp/">JMA</a> / <a href="https://www.ecmwf.int/en/forecasts/datasets/open-data">ECMWF</a>'>
       {visible && mountains.map((mountain) => {
         const daily = weather?.forecasts[String(mountain.id)]?.[dayIndex]
-        const assessment = assessHikingWeather(daily?.hiking)
+        const assessment = hikingAssessment(daily?.hiking, allowSnow, activeMask)
         const condition = hikingCondition(assessment.score)
         return (
           <Marker
@@ -52,7 +53,7 @@ export default function MountainMarkers({ weather, selectedDate }: MountainMarke
               {daily && (
                 <>
                   <br />
-                  {weatherCondition(daily.code).label} · Tagesmax. {formatWeatherValue(daily.temperatureMax, '°C')}
+                  {weatherCondition(daily.code).label} · Daily high {formatWeatherValue(daily.temperatureMax, '°C')}
                 </>
               )}
             </Tooltip>
@@ -61,10 +62,10 @@ export default function MountainMarkers({ weather, selectedDate }: MountainMarke
               <br />
               <span lang="ja">{mountain.reading}</span>
               <br />
-              {mountain.elevation.toLocaleString('de-DE')} m
+              {mountain.elevation.toLocaleString('en-GB')} m
               <br />
               <span lang="ja">{mountain.prefecture}</span>
-              <HikingConditions weather={daily?.hiking} />
+              <HikingConditions weather={daily?.hiking} allowSnow={allowSnow} activeMask={activeMask} />
               <MountainWeather date={selectedDate} weather={daily} />
             </Popup>
           </Marker>
