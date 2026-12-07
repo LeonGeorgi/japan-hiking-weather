@@ -2,15 +2,17 @@ import { formatHikingWindow, hikingFactors, hikingLegend } from '../weather/pres
 import styles from './MapLegend.module.css'
 
 interface MapLegendProps {
+  children: ReactNode
   activeMask: number
   onToggleFactor: (bit: number) => void
   allowSnow: boolean
   onAllowSnowChange: (allowSnow: boolean) => void
 }
 
-export default function MapLegend({ activeMask, onToggleFactor, allowSnow, onAllowSnowChange }: MapLegendProps) {
+export default function MapLegend({ children, activeMask, onToggleFactor, allowSnow, onAllowSnowChange }: MapLegendProps) {
   return (
-    <section className={styles.legend} aria-label="Weather legend">
+    <section className={styles.legend} aria-label="Weather controls and legend">
+      {children}
       <h2>Hiking score · 0–100</h2>
       <ul>
         {hikingLegend.map(({ range, label, color }) => (
@@ -37,3 +39,4 @@ export default function MapLegend({ activeMask, onToggleFactor, allowSnow, onAll
     </section>
   )
 }
+import type { ReactNode } from 'react'

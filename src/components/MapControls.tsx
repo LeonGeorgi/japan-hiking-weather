@@ -16,7 +16,7 @@ export default function MapControls({ forecast, selectedDate, onDateChange, surf
   const msm = modelRun?.model === 'jma_msm'
 
   return (
-    <header className={styles.toolbar} aria-label="Weather and date selection">
+    <header className={styles.controls} aria-label="Weather and date selection">
       <h1 className={styles.title}>Hiking Weather</h1>
 
       <label className={styles.field}>

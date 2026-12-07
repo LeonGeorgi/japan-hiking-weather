@@ -76,7 +76,7 @@ Eingaben bleiben unbekannt und ergeben keine vollständige Bewertung.
 
 Die erzeugten Wetterdaten sind in Git ignoriert. Erst nach vollständiger Prüfung
 wird die lokale Datei atomar ersetzt. Bei Fehlern bleibt die bisherige Datei
-erhalten. Die Kartenleiste zeigt unter „Optionen“ den Abrufzeitpunkt (nicht die Modelllaufzeit) und
+erhalten. Das Legendenpanel zeigt unter „Optionen“ den Abrufzeitpunkt (nicht die Modelllaufzeit) und
 kennzeichnet Daten, die älter als 18 Stunden sind oder den heutigen Tag nicht
 mehr abdecken. Im Browser wird die statische Datei beim Öffnen, bei erneutem
 Fokus und alle 30 Minuten geprüft.

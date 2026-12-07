@@ -17,12 +17,11 @@ export default function App() {
   const selectedDate = dates.includes(requestedDate) ? requestedDate : defaultForecastDate(dates)
 
   return (
-    <div className={styles.layout}>
-      <MapControls forecast={forecast} selectedDate={selectedDate} onDateChange={setRequestedDate} surfaceOpacity={surfaceOpacity} onSurfaceOpacityChange={setSurfaceOpacity} />
-      <main className={styles.mapArea} aria-label="Map">
-        <MapView weather={forecast.snapshot} selectedDate={selectedDate} surfaceOpacity={surfaceOpacity} allowSnow={allowSnow} activeMask={activeMask} />
-        <MapLegend activeMask={activeMask} onToggleFactor={(bit) => setActiveMask((current) => current ^ bit)} allowSnow={allowSnow} onAllowSnowChange={setAllowSnow} />
-      </main>
-    </div>
+    <main className={styles.mapArea} aria-label="Map">
+      <MapView weather={forecast.snapshot} selectedDate={selectedDate} surfaceOpacity={surfaceOpacity} allowSnow={allowSnow} activeMask={activeMask} />
+      <MapLegend activeMask={activeMask} onToggleFactor={(bit) => setActiveMask((current) => current ^ bit)} allowSnow={allowSnow} onAllowSnowChange={setAllowSnow}>
+        <MapControls forecast={forecast} selectedDate={selectedDate} onDateChange={setRequestedDate} surfaceOpacity={surfaceOpacity} onSurfaceOpacityChange={setSurfaceOpacity} />
+      </MapLegend>
+    </main>
   )
 }
