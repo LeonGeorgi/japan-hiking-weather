@@ -1,0 +1,15 @@
+.popup {
+  font-family: system-ui, sans-serif;
+  font-size: 0.875rem;
+  line-height: 1.5;
+}
+
+.header h2 {
+  margin: 0;
+  font-size: 1.125rem;
+}
+
+.popup .header p {
+  margin: 0.25rem 0 0;
+  color: #475569;
+}

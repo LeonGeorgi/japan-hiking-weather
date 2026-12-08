@@ -4,10 +4,11 @@ import { Marker, LayerGroup, Popup, Tooltip, useMap, useMapEvents } from 'react-
 import { MOUNTAIN_MARKER_MIN_ZOOM } from '../map-settings'
 import { mountains } from '../data/mountains'
 import type { WeatherSnapshot } from '../weather/schema'
-import { formatWeatherValue, hikingAssessment, hikingCondition, weatherCondition } from '../weather/presentation'
+import { formatWeatherValue, hikingAssessment, hikingCondition } from '../weather/presentation'
 import MountainWeather from './MountainWeather'
 import HikingConditions from './HikingConditions'
 import summitIconUrl from '../assets/summit.svg'
+import styles from './MountainMarkers.module.css'
 
 const summitIcon = icon({
   iconUrl: summitIconUrl,
@@ -36,7 +37,8 @@ export default function MountainMarkers({ weather, selectedDate, allowSnow, acti
     <LayerGroup attribution='Summits: <a href="https://web2.gsi.go.jp/kihonjohochousa/kihonjohochousa41139.html">GSI</a> | Weather: <a href="https://open-meteo.com/">Open-Meteo</a> / <a href="https://www.jma.go.jp/">JMA</a> / <a href="https://www.ecmwf.int/en/forecasts/datasets/open-data">ECMWF</a>'>
       {visible && mountains.map((mountain) => {
         const daily = weather?.forecasts[String(mountain.id)]?.[dayIndex]
-        const assessment = hikingAssessment(daily?.hiking, allowSnow, activeMask)
+        const hiking = daily?.hiking
+        const assessment = hikingAssessment(hiking, allowSnow, activeMask)
         const condition = hikingCondition(assessment.score)
         return (
           <Marker
@@ -50,23 +52,22 @@ export default function MountainMarkers({ weather, selectedDate, allowSnow, acti
               <span lang="ja">{mountain.name}</span>
               <br />
               {assessment.score === null ? condition.label : `${assessment.score} / 100 · ${condition.label}`}
-              {daily && (
+              {hiking && (
                 <>
                   <br />
-                  {weatherCondition(daily.code).label} · Daily high {formatWeatherValue(daily.temperatureMax, '°C')}
+                  Feels like {formatWeatherValue(hiking.feelsLikeMin, '°C')} to {formatWeatherValue(hiking.feelsLikeMax, '°C')}
+                  <br />
+                  Wind {formatWeatherValue(hiking.windMax, 'km/h')} · Rain {formatWeatherValue(hiking.precipitation, 'mm')}
                 </>
               )}
             </Tooltip>
-            <Popup maxWidth={360} maxHeight={520}>
-              <strong lang="ja">{mountain.name}</strong>
-              <br />
-              <span lang="ja">{mountain.reading}</span>
-              <br />
-              {mountain.elevation.toLocaleString('en-GB')} m
-              <br />
-              <span lang="ja">{mountain.prefecture}</span>
-              <HikingConditions weather={daily?.hiking} allowSnow={allowSnow} activeMask={activeMask} />
-              <MountainWeather date={selectedDate} weather={daily} />
+            <Popup className={styles.popup} minWidth={320} maxWidth={400} maxHeight={520}>
+              <header className={styles.header}>
+                <h2 lang="ja">{mountain.name}</h2>
+                <p>{mountain.elevation.toLocaleString('en-GB')} m · <span lang="ja">{mountain.prefecture}</span></p>
+              </header>
+              <HikingConditions date={selectedDate} weather={hiking} allowSnow={allowSnow} activeMask={activeMask} />
+              <MountainWeather weather={daily} />
             </Popup>
           </Marker>
         )

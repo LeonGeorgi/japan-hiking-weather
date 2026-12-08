@@ -1,66 +1,65 @@
-import type { HikingWeather } from '../weather/schema'
-import { activeHikingFactors, formatHikingFactor, formatHikingWindow, formatWeatherValue, hikingAssessment, hikingCondition } from '../weather/presentation'
+import type { HikingFactor, HikingWeather } from '../weather/schema'
+import { activeHikingFactors, formatForecastDate, formatHikingFactor, formatHikingWindow, formatWeatherValue, hikingAssessment, hikingCondition } from '../weather/presentation'
 import styles from './HikingConditions.module.css'
 
 interface HikingConditionsProps {
+  date: string
   weather: HikingWeather | null | undefined
   allowSnow: boolean
   activeMask: number
 }
 
 const warningLabels = {
-  thunderstorm: 'Model indicates thunderstorms',
-  freezingRain: 'Freezing precipitation',
-  snow: 'Fresh snow during hiking hours',
-  snowCover: 'Snow cover detected (current analysis)',
-  wetCold: 'Wet and cold conditions',
+  thunderstorm: 'Thunderstorms',
+  freezingRain: 'Freezing rain',
+  snow: 'Fresh snow',
+  snowCover: 'Snow-covered ground',
+  wetCold: 'Cold and wet',
 }
 
-export default function HikingConditions({ weather, allowSnow, activeMask }: HikingConditionsProps) {
+export default function HikingConditions({ date, weather, allowSnow, activeMask }: HikingConditionsProps) {
   const assessment = hikingAssessment(weather, allowSnow, activeMask)
   const condition = hikingCondition(assessment.score)
   const factors = activeHikingFactors(activeMask)
-  const weakestScore = Math.min(...factors.filter(({ weight }) => weight > 0).map(({ key }) => assessment.factors[key] ?? Infinity))
-  const weakest = factors.filter(({ key, weight }) => weight > 0 && assessment.factors[key] === weakestScore)
-  const details = weather ? {
-    wind: `Max. wind ${formatWeatherValue(weather.windMax, 'km/h')}, gusts ${formatWeatherValue(weather.gustMax, 'km/h')}`,
-    rain: `${formatWeatherValue(weather.precipitation, 'mm')} total, peak hour ${formatWeatherValue(weather.precipitationMax, 'mm')}`,
-    temperature: `Feels like ${formatWeatherValue(weather.feelsLikeMin, '°C')} to ${formatWeatherValue(weather.feelsLikeMax, '°C')}`,
-    visibility: `Minimum visibility ${formatWeatherValue(weather.visibilityMin === null ? null : weather.visibilityMin / 1000, 'km')}`,
-  } : null
+  const factorScore = (key: HikingFactor) => {
+    const active = factors.some((factor) => factor.key === key && factor.weight > 0)
+    const [integer, fraction] = (active ? formatHikingFactor(assessment.factors[key]) : 'Excluded').split('.')
+    return (
+      <dd className={styles.factorScore} style={{ color: active ? hikingCondition(assessment.factors[key]).color : undefined }}>
+        <span>{integer}</span><span>{fraction && `.${fraction}`}</span>
+      </dd>
+    )
+  }
 
   return (
     <section className={styles.section} aria-label="Hiking conditions">
-      <h3 className={styles.title}>Hiking score</h3>
-      <p className={styles.rating}>
-        <strong style={{ color: condition.color }}>{assessment.score ?? '–'}<span> / 100</span></strong>
-        <span>{condition.label}</span>
-      </p>
-      <p className={styles.secondary}>{`${formatHikingWindow()} · `}{weather ? `${weather.hours} h in daylight` : 'Hourly data unavailable'}</p>
-      {weather && <p className={styles.secondary}>Current snow cover: {weather.snowCover === null ? 'unknown' : weather.snowCover ? 'snow detected' : 'no snow detected'}.</p>}
-      {assessment.score === null ? (
-        <p className={styles.note}>{activeMask === 0 ? 'Enable a factor in the formula to see a rating.' : 'Missing weather or snow-cover data prevents a full assessment.'}</p>
-      ) : assessment.score < 100 && (
-        <p className={styles.note}>Limited by: {weakest.map(({ label }) => label).join(', ')}.</p>
+      <div className={styles.overview}>
+        <div>
+          <h3 className={styles.title}>{formatForecastDate(date)}</h3>
+          <p className={styles.secondary}>{condition.label}</p>
+        </div>
+        <strong className={styles.rating} style={{ color: condition.color }} aria-label={`Hiking score: ${assessment.score ?? 'Not rated'}`}>
+          {assessment.score ?? '–'}<span> / 100</span>
+        </strong>
+      </div>
+      <p className={styles.secondary}>{formatHikingWindow()}{weather && ` · ${weather.hours} h daylight`}</p>
+      {assessment.score === null && (
+        <p className={styles.note}>{activeMask === 0 ? 'Select a score factor.' : 'Incomplete weather or snow data.'}</p>
       )}
       {assessment.warnings.length > 0 && (
         <ul className={styles.warnings}>
           {assessment.warnings.map((warning) => <li key={warning}>{warningLabels[warning]}</li>)}
         </ul>
       )}
-      {details && (
-        <details className={styles.breakdown}>
-          <summary>Score breakdown</summary>
-          <dl className={styles.factors}>
-            {factors.map(({ key, label, weight }) => (
-              <div key={key}>
-                <dt>{label} <span>{(weight * 100).toLocaleString('en-GB', { maximumFractionDigits: 1 })}%</span></dt>
-                <dd>{weight > 0 ? `${formatHikingFactor(assessment.factors[key])} / 100` : 'Excluded'}</dd>
-                <dd className={styles.detail}>{details[key]}</dd>
-              </div>
-            ))}
-          </dl>
-        </details>
+      {weather && (
+        <dl className={styles.factors}>
+          <div><dt>Feels like</dt><dd>{formatWeatherValue(weather.feelsLikeMin, '°C')} to {formatWeatherValue(weather.feelsLikeMax, '°C')}</dd>{factorScore('temperature')}</div>
+          <div><dt>Wind / gusts</dt><dd>{formatWeatherValue(weather.windMax, 'km/h')} / {formatWeatherValue(weather.gustMax, 'km/h')}</dd>{factorScore('wind')}</div>
+          <div><dt>Rain / peak hour</dt><dd>{formatWeatherValue(weather.precipitation, 'mm')} / {formatWeatherValue(weather.precipitationMax, 'mm')}</dd>{factorScore('rain')}</div>
+          <div><dt>Visibility</dt><dd>{formatWeatherValue(weather.visibilityMin === null ? null : weather.visibilityMin / 1000, 'km')}</dd>{factorScore('visibility')}</div>
+          <div><dt>Current snow</dt><dd>{weather.snowCover === null ? 'Unknown' : weather.snowCover ? 'Detected' : 'Not detected'}</dd></div>
+          {weather.snowfall !== 0 && <div><dt>Fresh snow</dt><dd>{formatWeatherValue(weather.snowfall, 'cm')}</dd></div>}
+        </dl>
       )}
     </section>
   )
